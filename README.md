@@ -250,6 +250,36 @@ El primer despliegue en GKE falló con `ImagePullBackOff` (*no match for platfor
 
 ## Evidencias
 
+### Fase 2 (Unidad 3)
+
+**Pull request #6 con SonarQube Cloud y Snyk.** Quality gate aprobado (0 issues, 0 hotspots, 100 % de cobertura en código nuevo) y los cuatro checks en verde.
+
+![Checks del pull request #6](docs/capturas/u3-pr-checks.png)
+
+**Jenkins: despliegue en GKE.** El build #8 completa todos los stages; el #7 falló en el despliegue por la arquitectura de la imagen y el pipeline revirtió.
+
+![Build #8 de Jenkins](docs/capturas/u3-jenkins-8.png)
+
+![Build #7 de Jenkins](docs/capturas/u3-jenkins-7.png)
+
+**GKE.** `shopnova-api` con 2/2 pods y el stack de monitoreo.
+
+![Workloads en GKE](docs/capturas/u3-gke-workloads.png)
+
+**Grafana.** Dashboard *ShopNova API* con tráfico y las cuatro reglas de alerta.
+
+![Dashboard de Grafana](docs/capturas/u3-grafana-dashboard.png)
+
+![Alertas en Grafana](docs/capturas/u3-grafana-alertas.png)
+
+**SonarQube Cloud y Snyk.** Rama `main` con quality gate aprobado y 105 dependencias sin vulnerabilidades.
+
+![SonarQube Cloud](docs/capturas/u3-sonarqube.png)
+
+![Snyk](docs/capturas/u3-snyk-proyectos.png)
+
+### Fase 1 (Unidad 2)
+
 ### CI en GitHub Actions
 
 Historial de ejecuciones del workflow `CI`. La primera falló por el `package-lock.json` incompleto (ver sección anterior); desde el arreglo, todas pasan, incluida la del pull request #1.
