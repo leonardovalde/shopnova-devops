@@ -19,7 +19,8 @@ pipeline {
 
         stage('Construir imagen Docker') {
             steps {
-                sh 'docker build --pull -t "$IMAGEN:$TAG" .'
+                // Los nodos de GKE son x86 (amd64) y Jenkins corre en un Mac ARM
+                sh 'docker build --pull --platform linux/amd64 -t "$IMAGEN:$TAG" .'
             }
         }
 
