@@ -244,6 +244,8 @@ La primera ejecución del CI falló en `npm ci`: el `package-lock.json` generado
 
 El escaneo de Trivy en Jenkins reportó **6 vulnerabilidades HIGH** (0 CRITICAL, así que el *quality gate* no bloqueó). Al revisar el detalle, todas estaban en paquetes del npm que trae la imagen `node:24-alpine` (`brace-expansion` y `undici`, dentro de `/usr/local/lib/node_modules/npm`), no en las dependencias de la aplicación. Como la aplicación arranca con `node dist/main.js` y no necesita npm en tiempo de ejecución, el `Dockerfile` elimina npm, npx y corepack de la imagen final. Resultado: **0 vulnerabilidades HIGH o CRITICAL** y una imagen con menos herramientas disponibles para un atacante.
 
+El primer despliegue en GKE falló con `ImagePullBackOff` (*no match for platform in manifest*): Jenkins corre en un Mac con procesador ARM y construyó la imagen para `arm64`, mientras que los nodos `e2-standard-2` de GKE son `amd64`. El stage de despliegue detectó que los pods no quedaban sanos, ejecutó `kubectl rollout undo` y marcó el build como fallido, sin dejar la API a medio desplegar. La corrección fue construir con `--platform linux/amd64`; la etapa `builder` del Dockerfile usa `--platform=$BUILDPLATFORM` para compilar de forma nativa y evitar la emulación, ya que el JavaScript resultante no depende de la arquitectura.
+
 ---
 
 ## Evidencias

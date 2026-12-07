@@ -1,4 +1,6 @@
-FROM node:24-alpine AS builder
+# La compilación corre en la plataforma de la máquina que construye (ARM en el Mac);
+# el JavaScript compilado sirve igual en cualquier arquitectura
+FROM --platform=$BUILDPLATFORM node:24-alpine AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json ./
