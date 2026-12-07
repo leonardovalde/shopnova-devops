@@ -10,10 +10,13 @@ jobs:
   ci:
     name: Lint, build y pruebas
     runs-on: ubuntu-latest
+    environment: test   # ahí están los secretos SONAR_TOKEN y SNYK_TOKEN
 
     steps:
       - name: Checkout del código
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # SonarQube necesita el historial para atribuir los cambios nuevos
 
       - name: Configurar Node.js 24 LTS
         uses: actions/setup-node@v4
@@ -30,8 +33,48 @@ jobs:
       - name: Compilar
         run: npm run build
 
-      - name: Pruebas unitarias
-        run: npm test
+      - name: Pruebas unitarias con cobertura
+        run: npm run test:cov
 
       - name: Pruebas end-to-end
         run: npm run test:e2e
+
+      - name: Análisis de calidad y seguridad (SonarQube Cloud)
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: https://sonarcloud.io
+
+  snyk:
+    name: Vulnerabilidades en dependencias (Snyk)
+    runs-on: ubuntu-latest
+    environment: test
+    permissions:
+      contents: read
+      security-events: write   # para publicar el SARIF en la pestaña Security
+
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Snyk test (falla con vulnerabilidades altas o críticas)
+        uses: snyk/actions/node@master
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          args: --severity-threshold=high --sarif-file-output=snyk.sarif
+
+      - name: Publicar resultados en GitHub Security
+        if: always() && hashFiles('snyk.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: snyk.sarif
+          category: snyk
+
+      - name: Snyk monitor (snapshot en el panel de Snyk)
+        if: github.ref == 'refs/heads/main'
+        uses: snyk/actions/node@master
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          command: monitor

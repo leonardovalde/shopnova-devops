@@ -1,0 +1,28 @@
+# kube-prometheus-stack ajustado a un clúster GKE de un nodo
+alertmanager:
+  enabled: true
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+
+prometheus:
+  prometheusSpec:
+    retention: 3d
+    # Toma los ServiceMonitor y PrometheusRule de cualquier namespace, no solo los del chart
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 100m, memory: 400Mi }
+
+grafana:
+  adminPassword: shopnova-lab   # solo para el clúster local del laboratorio
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+
+# Componentes del control plane que GKE administra y no expone
+kubeEtcd: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }

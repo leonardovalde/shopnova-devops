@@ -50,6 +50,22 @@ pipeline {
                 }
             }
         }
+
+        stage('Desplegar en Kubernetes') {
+            steps {
+                // Los nodos de GKE descargan la imagen de Artifact Registry con su propia identidad
+                withCredentials([file(credentialsId: 'kubeconfig-gke', variable: 'KUBECONFIG')]) {
+                    sh '''
+                        sed "s|IMAGEN_CON_TAG|$IMAGEN:$TAG|" k8s/deployment.yaml | kubectl apply -f -
+                        kubectl apply -f k8s/service.yaml -f k8s/servicemonitor.yaml -f k8s/alertas.yaml
+
+                        # Si los pods nuevos no quedan sanos, vuelve a la versión anterior y falla el build
+                        kubectl rollout status deployment/shopnova-api --timeout=120s \
+                          || { kubectl rollout undo deployment/shopnova-api; exit 1; }
+                    '''
+                }
+            }
+        }
     }
 
     post {
