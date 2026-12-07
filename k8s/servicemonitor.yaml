@@ -1,0 +1,14 @@
+# Prometheus (kube-prometheus-stack) descubre el Service y lee /metrics cada 15 s
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: shopnova-api
+  namespace: shopnova
+spec:
+  selector:
+    matchLabels:
+      app: shopnova-api
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

@@ -1,0 +1,40 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: shopnova-api
+  namespace: shopnova
+spec:
+  groups:
+    - name: shopnova-api
+      rules:
+        - alert: ShopnovaApiCaida
+          expr: sum(up{job="shopnova-api"}) == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: Ningún pod de shopnova-api responde a Prometheus
+        - alert: ShopnovaApiErrores5xx
+          expr: |
+            sum(rate(http_request_duration_seconds_count{job="shopnova-api",status_code=~"5.."}[5m]))
+              / sum(rate(http_request_duration_seconds_count{job="shopnova-api"}[5m])) > 0.05
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Más del 5 % de las peticiones responden con error 5xx
+        - alert: ShopnovaApiLatenciaAlta
+          expr: |
+            histogram_quantile(0.95,
+              sum(rate(http_request_duration_seconds_bucket{job="shopnova-api"}[5m])) by (le)) > 0.5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: El percentil 95 de latencia supera 500 ms
+        - alert: ShopnovaApiReinicios
+          expr: increase(kube_pod_container_status_restarts_total{namespace="shopnova"}[15m]) > 2
+          labels:
+            severity: warning
+          annotations:
+            summary: Un pod de shopnova-api se reinició más de 2 veces en 15 minutos

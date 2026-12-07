@@ -45,4 +45,11 @@ describe('API ShopNova (e2e)', () => {
   it('GET /productos/:id responde 404 si no existe', () => {
     return request(app.getHttpServer()).get('/productos/99').expect(404);
   });
+
+  it('GET /metrics cuenta las peticiones por ruta', async () => {
+    await request(app.getHttpServer()).get('/productos').expect(200);
+
+    const res = await request(app.getHttpServer()).get('/metrics').expect(200);
+    expect(res.text).toContain('route="/productos"');
+  });
 });

@@ -1,8 +1,8 @@
 # ShopNova · Pipeline CI/CD
 
-API de catálogo de **ShopNova**, un e-commerce mediano ficticio, con un pipeline de integración continua en **GitHub Actions** y uno de entrega continua en **Jenkins** que construye la imagen Docker, la escanea y la publica en **Google Artifact Registry**.
+API de catálogo de **ShopNova**, un e-commerce mediano ficticio, con un pipeline de integración continua en **GitHub Actions** (con **SonarQube Cloud** y **Snyk**) y uno de entrega continua en **Jenkins** que construye la imagen Docker, la escanea, la publica en **Google Artifact Registry** y la despliega en **Google Kubernetes Engine (GKE)**, monitoreada con **Prometheus** y **Grafana**.
 
-Proyecto del curso **Fundamentos de DevOps** (EFIN-FDVP20266), Maestría en Arquitectura de Software, Universidad de La Sabana. Corresponde a la fase 1 del proyecto (Unidad 2 · Actividad 3, laboratorio técnico) y aplica la arquitectura propuesta en la Actividad 2 de la misma unidad.
+Proyecto del curso **Fundamentos de DevOps** (EFIN-FDVP20266), Maestría en Arquitectura de Software, Universidad de La Sabana. La fase 1 (Unidad 2 · Actividad 3) construyó los pipelines de CI/CD; la fase 2 (Unidad 3 · Actividad 1) agrega el despliegue en Kubernetes, el análisis de seguridad y el monitoreo.
 
 **Autor:** Jharvey Leonardo Valderrama Sepúlveda
 
@@ -16,7 +16,8 @@ flowchart LR
 
     subgraph CI [CI · GitHub Actions]
         direction TB
-        c1[Checkout] --> c2[npm ci] --> c3[Lint · oxlint] --> c4[Build · tsc] --> c5[Pruebas unitarias] --> c6[Pruebas e2e]
+        c1[Checkout] --> c2[npm ci] --> c3[Lint · oxlint] --> c4[Build · tsc] --> c5[Pruebas + cobertura] --> c6[Pruebas e2e] --> c7[SonarQube Cloud]
+        s1[Snyk · dependencias]
     end
 
     pr --> CI
@@ -25,16 +26,24 @@ flowchart LR
 
     subgraph CD [CD · Jenkins]
         direction TB
-        j1[Clonar repositorio] --> j2[Construir imagen Docker] --> j3[Escanear con Trivy] --> j4[Publicar en Artifact Registry]
+        j1[Clonar repositorio] --> j2[Construir imagen Docker] --> j3[Escanear con Trivy] --> j4[Publicar en Artifact Registry] --> j5[Desplegar en Kubernetes]
     end
 
     cf --> CD
     j4 --> ar[(Google Artifact Registry<br/>us-east1)]
+    j5 --> gke
+
+    subgraph gke [GKE · us-east1-b]
+        direction TB
+        api[shopnova-api<br/>2 réplicas] -->|/metrics| prom[Prometheus] --> graf[Grafana<br/>dashboard + alertas]
+    end
+    ar -.->|imagen| api
 ```
 
 - **CI** valida cada pull request. La rama `main` está protegida: solo se puede fusionar si el CI pasa en verde.
 - **CD** se dispara con cada merge a `main`, de modo que Jenkins solo construye código que ya pasó el CI. La imagen se etiqueta con el hash del commit y solo llega al registro si Trivy no encuentra vulnerabilidades críticas.
-- El despliegue en Kubernetes y el monitoreo corresponden a las fases 2 y 3 del proyecto.
+- Después de publicar, Jenkins **despliega en GKE** con un *rolling update*; si los pods nuevos no quedan sanos, hace `rollout undo` y el build falla.
+- **Prometheus** lee las métricas de la API y del clúster, y **Grafana** las muestra con alertas básicas.
 
 ---
 
@@ -72,7 +81,8 @@ API REST en **NestJS** (TypeScript, Node.js 24 LTS) con un catálogo de producto
 | `POST` | `/productos` | Crea un producto |
 | `PATCH` | `/productos/:id` | Actualiza un producto |
 | `DELETE` | `/productos/:id` | Elimina un producto |
-| `GET` | `/health` | Estado de la aplicación (se usará como *probe* de Kubernetes en la fase 2) |
+| `GET` | `/health` | Estado de la aplicación; lo usan las *probes* de Kubernetes |
+| `GET` | `/metrics` | Métricas en formato Prometheus (`prom-client`): latencia por ruta y código, CPU, memoria y *event loop* de Node.js |
 
 ### Ejecutar en local
 
@@ -102,8 +112,10 @@ Archivo: [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Se ejecuta en c
 | Instalar dependencias | `npm ci` | Instalación reproducible a partir del `package-lock.json` |
 | Análisis estático | `npm run lint` (oxlint con reglas de tipos) | Detecta errores y código sin uso antes de compilar |
 | Compilar | `npm run build` | Verifica que el TypeScript compila |
-| Pruebas unitarias | `npm test` (Vitest) | Valida la lógica del servicio de productos |
+| Pruebas unitarias | `npm run test:cov` (Vitest + cobertura v8) | Valida la lógica y genera `coverage/lcov.info` |
 | Pruebas end-to-end | `npm run test:e2e` | Levanta la aplicación y prueba los endpoints HTTP |
+| Calidad y seguridad del código | `SonarSource/sonarqube-scan-action` | SonarQube Cloud analiza bugs, *code smells*, *security hotspots* y cobertura ([`sonar-project.properties`](sonar-project.properties)) |
+| Dependencias (job aparte) | `snyk/actions/node` | Snyk falla con vulnerabilidades **altas o críticas** en las dependencias de npm y publica el SARIF en la pestaña *Security* de GitHub; en `main` además envía un *snapshot* al panel de Snyk |
 
 ---
 
@@ -117,6 +129,7 @@ Archivo: [`Jenkinsfile`](Jenkinsfile). Se dispara por webhook con cada merge a `
 | Construir imagen Docker | `docker build --pull` con el [`Dockerfile`](Dockerfile) multi-stage |
 | Escanear con Trivy | Primero reporta las vulnerabilidades HIGH y CRITICAL; después detiene el pipeline si hay alguna **CRITICAL** con parche disponible |
 | Publicar en Artifact Registry | `docker login` con la llave de la cuenta de servicio y `docker push` a `us-east1-docker.pkg.dev/unisabana-devops-labs/shopnova/shopnova-api:<commit>` |
+| Desplegar en Kubernetes | Reemplaza la imagen en [`k8s/deployment.yaml`](k8s/deployment.yaml), aplica los manifiestos y espera el `rollout status`; si falla, `rollout undo` |
 
 ### Imagen Docker
 
@@ -129,13 +142,54 @@ El [`.dockerignore`](.dockerignore) evita copiar `node_modules`, `dist`, `.git` 
 
 ---
 
+## Despliegue en Kubernetes · GKE
+
+Clúster **GKE Standard zonal** (`us-east1-b`) de un nodo `e2-standard-2`. Los nodos descargan la imagen de Artifact Registry con la identidad del proyecto, así que la llave de GCP no entra al clúster.
+
+```
+k8s/
+├── deployment.yaml        # 2 réplicas, rolling update sin indisponibilidad, probes en /health
+├── service.yaml           # ClusterIP en el puerto 80
+├── servicemonitor.yaml    # Prometheus lee /metrics cada 15 s
+├── alertas.yaml           # PrometheusRule con 4 alertas
+└── cluster/               # se aplica una vez con un usuario administrador
+    ├── namespace.yaml
+    └── rbac-jenkins.yaml  # cuenta de servicio de Jenkins limitada al namespace shopnova
+```
+
+El contenedor corre sin root, sin escalar privilegios, con el sistema de archivos de solo lectura y sin *capabilities* de Linux, con límites de CPU y memoria.
+
+```bash
+gcloud container clusters get-credentials shopnova --zone us-east1-b --project unisabana-devops-labs
+kubectl apply -f k8s/cluster/
+kubectl -n shopnova get pods
+```
+
+---
+
+## Monitoreo · Prometheus y Grafana
+
+Instalado con el chart **kube-prometheus-stack** ([`monitoring/values.yaml`](monitoring/values.yaml)): Prometheus, Grafana, Alertmanager, kube-state-metrics y node-exporter. Instrucciones en [`monitoring/README.md`](monitoring/README.md).
+
+- **Dashboard "ShopNova API"** ([`monitoring/dashboard-shopnova.json`](monitoring/dashboard-shopnova.json)): pods disponibles, reinicios, peticiones por segundo, latencia p95, CPU y memoria por pod, peticiones por ruta y código, y estado de los pods.
+- **Alertas** ([`k8s/alertas.yaml`](k8s/alertas.yaml)):
+
+| Alerta | Condición | Severidad |
+|---|---|---|
+| `ShopnovaApiCaida` | Ningún pod responde a Prometheus durante 1 minuto | critical |
+| `ShopnovaApiErrores5xx` | Más del 5 % de las peticiones con error 5xx durante 5 minutos | warning |
+| `ShopnovaApiLatenciaAlta` | Percentil 95 por encima de 500 ms durante 5 minutos | warning |
+| `ShopnovaApiReinicios` | Más de 2 reinicios de un pod en 15 minutos | warning |
+
+---
+
 ## Infraestructura de Jenkins
 
 Jenkins corre con **Docker Compose** ([`jenkins/`](jenkins/)) junto a un **Cloudflare Tunnel**, para que GitHub pueda entregar el webhook sin abrir puertos ni exponer una IP pública.
 
 ```
 jenkins/
-├── Dockerfile           # jenkins/jenkins:lts-jdk21 + Docker CLI + plugins
+├── Dockerfile           # jenkins/jenkins:lts-jdk21 + Docker CLI + kubectl + plugins
 ├── docker-compose.yml   # servicios jenkins y cloudflared
 └── .env                 # token del túnel (no versionado)
 ```
@@ -162,6 +216,10 @@ docker compose exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword
 | **Trivy** | Escaneo de la imagen | Bloquea imágenes con vulnerabilidades críticas antes de que lleguen al registro; se ejecuta como contenedor con versión fija |
 | **Google Artifact Registry** | Registro de imágenes | Registro privado con control de acceso por IAM y preparado para el clúster de GKE de la fase 2; se prefirió sobre Docker Hub por los permisos granulares |
 | **Cloudflare Tunnel + Access** | Exposición de Jenkins | Permite recibir webhooks sin abrir puertos; la interfaz queda protegida con inicio de sesión |
+| **SonarQube Cloud** | Análisis estático de calidad y seguridad | Requisito del laboratorio; la versión en la nube es gratuita para repositorios públicos y evita mantener un servidor SonarQube (unos 2 GB de RAM) |
+| **Snyk** | Vulnerabilidades en dependencias | Requisito del laboratorio; base de datos de vulnerabilidades curada y recomendaciones de actualización por paquete |
+| **GKE** | Orquestación | Kubernetes administrado en el mismo proyecto que Artifact Registry; un clúster zonal no paga tarifa de administración |
+| **Prometheus + Grafana** | Métricas y dashboards | Estándar de facto en Kubernetes; kube-prometheus-stack instala todo con descubrimiento automático por `ServiceMonitor` |
 
 ---
 
@@ -174,6 +232,8 @@ docker compose exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword
 - **Interfaz de Jenkins protegida.** Cloudflare Access exige inicio de sesión; solo la ruta `/github-webhook/` queda abierta para GitHub.
 - **Imagen sin privilegios.** El contenedor de la aplicación corre con el usuario `node`, no como root.
 - **Decisión consciente:** Jenkins monta el socket de Docker del host para construir imágenes. Es práctico para un laboratorio, pero quien controla Jenkins controla Docker en esa máquina; en producción se usarían agentes efímeros o herramientas como Kaniko.
+- **Kubernetes con permiso mínimo.** Jenkins usa la cuenta de servicio `jenkins-deployer`, que solo puede gestionar deployments, services, ServiceMonitors y PrometheusRules del namespace `shopnova`.
+- **Pods endurecidos.** `runAsNonRoot`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false` y sin *capabilities*.
 - **Mejora identificada:** reemplazar la llave JSON por *Workload Identity Federation*, con el plugin OpenID Connect Provider de Jenkins, para eliminar credenciales de larga duración.
 
 ---
